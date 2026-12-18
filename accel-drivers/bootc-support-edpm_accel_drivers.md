@@ -1,15 +1,77 @@
 # Implementation Plan — bootc (image mode) support for `edpm_accel_drivers`
 
-Target audience of this section: human readers and AI agents during teh feature design iterations
+Target audience of this section: human readers (also AI agents during the feature design)
 
-| | |
-|---|---|
-| **Component** | Ansible role `edpm_accel_drivers` (`OpenstackDataPlaneService: accel-drivers`) |
-| **Status** | Container-first supply, D21's denylist-aware policy checks and D8.1's native all-process and Nova live-domain retirement guards are implemented locally. Non-greenfield NodeSets require operator-owned maintenance and Nova scheduling disablement; the role does not verify remote status. B7/B11/F8 remain unchecked for remote/Molecule and hardware/maintenance-reboot acceptance. Unknown/mixed ownership and unsupported fabric dependencies fail closed. See §10 for scope and deviations. |
-| **Created** | 2026-11-19 (rev. 6 — **the role owns the injector**: `driver_supply: container-injected` now means `edpm_accel_drivers` configures a node-local EDPM service that starts a digest-pinned privileged driver container on every boot, and the certified artifact becomes a *pair* of digests (D19, D20). Rev. 5 had only *recognized* the route; rev. 4 the image family and the certification contract; rev. 3 the release-artifact supply model.) |
-| **Updated** | 2026-12-17 (implementation review and working-tree update based on `edpm-ansible` `800f96c6`). Rev. 7 (2026-12-07): `denylist_modules` declares intentional module suppression; per-NodeSet kernel arguments replace mandatory blacklist files. The proposed booted-host policy check against the selected injector before loading is implemented (D21); B7 remains unchecked for remote/Molecule and hardware acceptance. D8.1/B11/F8 now include native all-process checks, local live-domain guest inspection and the operator-owned non-greenfield maintenance prerequisite; live maintenance acceptance remains pending. |
-| **Scope premise** | Bootc defaults to `container-injected`: a clean OS plus consumer-supplied injectors, managed by the role without a hardware/support certification claim (D19/H6). Explicit `driver_supply: image` validates baked artifacts without installing them or operating host services. Its release-image proposal pairs the RHEL 10 NVIDIA driver with the release-pinned kernel and produces a **family of vendor-specific hardened images**, qualified separately (§4 D16–D18); AMD supply is undetermined (§9). |
-| **Design axis** | Everything reduces to one contract: the **common-denominator image contract** (§1.2.1) — target-independent image content that any GPU consumption model needs, and therefore the single spec that every member of the image family satisfies and that the role validates. The family is indexed by **(vendor, driver profile)**; **passthrough mode is never an image axis** (D14, D17). CNV/KubeVirt/DRA appear in §1.2 as **technical background only**. |
+---
+
+## Overview
+
+Support multi-vendor accelerator (GPU) drivers on immutable EDPM hosts by
+supplying prebuilt, kernel-compatible artifacts and validating them.
+Artifacts must be signed, trusted and supplied by Red Hat, a vendor, or
+the consumer (a cloud admin/deployer). OS kernel must not become tainted
+or marked out of tree when the driver becomes loaded.
+
+Consumer should qualify the image, booted kernel and hardware combination on
+before production use of the supplied driver. The role does not validate staged
+bootc images.
+
+Validations cover kernel compatibility, driver provenance, signature metadata,
+image identity, initramfs consistency and boot policy. In a non-strict mode,
+supplied images with development tags become also accepted for validation
+and drviers injection.
+
+Existing immutable compute nodes require a maintenance window,
+drained workloads, disabled Nova scheduling, and blocked lifecycle operations
+before deploying the ``accel-drivers`` or ``cleanup`` services.
+
+Two driver supply modes are provided.
+
+With an OS image with baked drivers, the role only validates its artifacts
+and boot policy.
+
+With a driver injector container image provided, the role manages its EDPM
+Quadlet service and validates the driver and kernel compatibility for each
+enabled vendor.
+
+Container injection allows driver-image updates independently of OS-image
+rebuilds. It does not provide live driver replacement: changing an injector
+while its module remains loaded requires maintenance, workloads draining
+and a reboot. A failed vendor injector deployment inhibits its future starts
+after a reboot. To remove the inhibitor, consumer must follow recovery hints
+from the deployment failure and have a successful service
+deployment.
+
+The consumer must retire an injector via EDPM cleanup service
+before renaming, replacing, or removing it from a vendor configuration.
+Retirement checks native GPU users and active guest VM assignments, then
+requires from the consumer a ``cleanup`` deployment with a post-reboot
+verification via ``accel-drivers`` re-delpoyment.
+
+The role also allows injectors as an alternative to a package supply
+on mutable hosts.
+
+On bootc hosts, the role owns driver validation, its injector services,
+including start inhibition and reactivation, and the existing MIG/SR-IOV
+configuration tasks. It does not cover drivers loading, GPU partitioning
+and fabric configuration tasks - consumer creates required custom data-plane
+services and provides boot policy via kernel arguments. The role generates
+validation report and tracks injectors retirement for each vendor via state files.
+
+Reports record the actual OS, injector and driver combination. **Successful
+validation is not hardware certification or a vendor support statement.**
+
+The role provides python scripts instead of ansible module plugins because these
+are called both deploy-time and runtime, for the owned host services.
+
+Documentation covers required image contracts, example build steps, qualification
+and configuration examples for both supported driver supply modes. It also
+helps users with picking the right GPU consumption mode for their use cases
+by configuring role vars, and explaining data-plane services boundaries.
+
+Remaining product decisions concern AMD packaging, distribution of entitled
+vGPU images, release/publication ownership, qualification authority, and the
+long-term support position for injector and dynamic-handover workflows.
 
 ---
 
@@ -638,6 +700,15 @@ change the deliverable.
 
 Target audience of this section: AI agents in SDLC iterations during the feature developement
 and maintanance of a user facing documentation.
+
+| | |
+|---|---|
+| **Component** | Ansible role `edpm_accel_drivers` (`OpenstackDataPlaneService: accel-drivers`) |
+| **Status** | Container-first supply, D21's denylist-aware policy checks and D8.1's native all-process and Nova live-domain retirement guards are implemented locally. Non-greenfield NodeSets require operator-owned maintenance and Nova scheduling disablement; the role does not verify remote status. B7/B11/F8 remain unchecked for remote/Molecule and hardware/maintenance-reboot acceptance. Unknown/mixed ownership and unsupported fabric dependencies fail closed. See §10 for scope and deviations. |
+| **Created** | 2026-11-19 (rev. 6 — **the role owns the injector**: `driver_supply: container-injected` now means `edpm_accel_drivers` configures a node-local EDPM service that starts a digest-pinned privileged driver container on every boot, and the certified artifact becomes a *pair* of digests (D19, D20). Rev. 5 had only *recognized* the route; rev. 4 the image family and the certification contract; rev. 3 the release-artifact supply model.) |
+| **Updated** | 2026-12-17 (implementation review and working-tree update based on `edpm-ansible` `800f96c6`). Rev. 7 (2026-12-07): `denylist_modules` declares intentional module suppression; per-NodeSet kernel arguments replace mandatory blacklist files. The proposed booted-host policy check against the selected injector before loading is implemented (D21); B7 remains unchecked for remote/Molecule and hardware acceptance. D8.1/B11/F8 now include native all-process checks, local live-domain guest inspection and the operator-owned non-greenfield maintenance prerequisite; live maintenance acceptance remains pending. |
+| **Scope premise** | Bootc defaults to `container-injected`: a clean OS plus consumer-supplied injectors, managed by the role without a hardware/support certification claim (D19/H6). Explicit `driver_supply: image` validates baked artifacts without installing them or operating host services. Its release-image proposal pairs the RHEL 10 NVIDIA driver with the release-pinned kernel and produces a **family of vendor-specific hardened images**, qualified separately (§4 D16–D18); AMD supply is undetermined (§9). |
+| **Design axis** | Everything reduces to one contract: the **common-denominator image contract** (§1.2.1) — target-independent image content that any GPU consumption model needs, and therefore the single spec that every member of the image family satisfies and that the role validates. The family is indexed by **(vendor, driver profile)**; **passthrough mode is never an image axis** (D14, D17). CNV/KubeVirt/DRA appear in §1.2 as **technical background only**. |
 
 ## 3. Constraints & evidence base
 
